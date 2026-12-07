@@ -167,30 +167,39 @@ func forwardActiveSchemaVersion(s microTypes.State, r *http.Request, dbSpec *ovn
 	for _, _client := range clusterClients {
 		for _, _node := range centralNodes {
 			clientURL := _client.URL()
-			clientAddr := fmt.Sprintf("%s:%s", clientURL.Hostname(), clientURL.Port())
-			if clientAddr == _node.Address {
-				logger.Infof(
-					"Forwarding request '%s' for active %s schema to %s",
-					r.URL,
+			if !memberAddressMatches(clientURL, _node.Address) {
+				continue
+			}
+
+			logger.Infof(
+				"Forwarding request '%s' for active %s schema to %s",
+				r.URL,
+				dbSpec.FriendlyName,
+				_node.Name,
+			)
+			result, err := microovnClient.GetActiveOvsdbSchemaVersion(r.Context(), _client, dbSpec)
+			if err != types.OvsdbSchemaFetchErrorNone {
+				logger.Errorf(
+					"Failed to forward request for active %s schema version to node %s",
 					dbSpec.FriendlyName,
 					_node.Name,
 				)
-				result, err := microovnClient.GetActiveOvsdbSchemaVersion(r.Context(), _client, dbSpec)
-				if err != types.OvsdbSchemaFetchErrorNone {
-					logger.Errorf(
-						"Failed to forward request for active %s schema version to node %s",
-						dbSpec.FriendlyName,
-						_node.Name,
-					)
-				} else {
-					return microTypes.SyncResponse(true, &result)
-				}
+			} else {
+				return microTypes.SyncResponse(true, &result)
 			}
 		}
 	}
 
 	logger.Error("None of the central nodes responded to the forwarded query")
 	return microTypes.InternalError(errors.New("internal server error"))
+}
+
+// memberAddressMatches reports whether a cluster client's URL points at the
+// member address microcluster stores. URL.Host keeps the brackets around an
+// IPv6 address and the port, which building "hostname:port" from the URL
+// would drop and so never match.
+func memberAddressMatches(clientURL *url.URL, memberAddress string) bool {
+	return clientURL != nil && clientURL.Host == memberAddress
 }
 
 // parseDbSpec is a helper function that returns OvsdbSpec based on the database name
